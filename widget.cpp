@@ -15,44 +15,62 @@ void Widget::loadMachineCode() {
     mainWindow.update();
 }
 
-// Related to "Run" button.
-// Prepare to execute the Machine Code.
-void Widget::run() {
-    // Avoid collusion
-    if (running) {
-        return;
-    }
-    running = true;
-    // Recover the Manchester Baby if it is currently
-    baby->setHalt(false);
-    try {
-        // Execute MC
-        execute();
-    } catch (const std::runtime_error &e) {
-        std::cerr << "An error occurred: " << e.what() << std::endl;
-    }
+void Widget::refresh() {
+    // Update GUI information panel
+    round->setText(QString::fromStdString(std::to_string(baby->curRound)));
+    prev_ci->setText(QString::fromStdString(std::to_string(baby->prev_ci)));
+    pi->setText(QString::fromStdString(baby->pi.to_string()));
+    ci->setText(QString::fromStdString(std::to_string(baby->ci)));
+    opcode->setText(QString::fromStdString(std::to_string(baby->curOpCode)));
+    operand->setText(QString::fromStdString(std::to_string(baby->curOperand)));
+    QString inImAddressing = baby->curImAddressing ? "Immediate Addressing" : "Default";
+    address_mode->setText(inImAddressing);
+    accumulator->setText(QString::fromStdString(baby->accumulator.to_string()));
+    accumulatorDec->setText(QString::fromStdString(
+            std::to_string(ManchesterBaby::binToDec(ManchesterBaby::convertInstruction(baby->accumulator)))));
+
+    loadMachineCode();
 }
 
-// A recursive function. Execute instructions one after another, and wait for a while between each.
+void Widget::reload() {
+    timer.stop();
+    running = false;
+    runButton->setEnabled(false);
+    try {
+        if (!baby->reload()) {
+            QFile log("log.txt");
+            const QString details = log.open(QIODevice::ReadOnly)
+                ? QString::fromUtf8(log.readAll()).trimmed().section('\n', -1)
+                : tr("Cannot read log.txt");
+            explanation->setText(details);
+        } else {
+            explanation->setText(tr("Ready"));
+            runButton->setEnabled(true);
+        }
+    } catch (const std::exception &error) {
+        explanation->setText(QString::fromUtf8(error.what()));
+    }
+    refresh();
+}
+
+void Widget::run() {
+    if (running) return;
+    reload();
+    if (!runButton->isEnabled()) return;
+    running = true;
+    runButton->setEnabled(false);
+    timer.start(1000);
+    execute();
+}
+
 void Widget::execute() {
-    if (!baby->isHalted()) {
-        // Fetch, Decode and Execute
+    if (!running) return;
+    try {
         baby->fetch();
         baby->decodeAndExecute();
         baby->increment_ci();
+        refresh();
 
-        // Update GUI information panel
-        round->setText(QString::fromStdString(std::to_string(baby->curRound)));
-        prev_ci->setText(QString::fromStdString(std::to_string(baby->prev_ci)));
-        pi->setText(QString::fromStdString(baby->pi.to_string()));
-        ci->setText(QString::fromStdString(std::to_string(baby->ci)));
-        opcode->setText(QString::fromStdString(std::to_string(baby->curOpCode)));
-        operand->setText(QString::fromStdString(std::to_string(baby->curOperand)));
-        QString inImAddressing = baby->curImAddressing ? "Immediate Addressing" : "Default";
-        address_mode->setText(inImAddressing);
-        accumulator->setText(QString::fromStdString(baby->accumulator.to_string()));
-        accumulatorDec->setText(QString::fromStdString(
-                std::to_string(ManchesterBaby::binToDec(ManchesterBaby::convertInstruction(baby->accumulator)))));
         QString expString;  // For Explanation
         switch (baby->curOpCode) {
             case 0:
@@ -149,23 +167,26 @@ void Widget::execute() {
         }
 
         explanation->setText(expString);
-        loadMachineCode();
-
-        // Wait for a while
-        QTimer::singleShot(1000, this, SLOT(execute()));
-    } else {
-        baby->reset();
+    } catch (const std::exception &error) {
+        baby->setHalt(true);
+        explanation->setText(QString::fromUtf8(error.what()));
+    }
+    if (baby->isHalted()) {
+        timer.stop();
+        running = false;
+        runButton->setEnabled(true);
     }
 }
 
-// Related to "Stop" button.
-// Terminates the MC execution progress, but not the program, unlike the console mode.
 void Widget::stop() {
+    timer.stop();
     running = false;
-    baby->setHalt(true);
+    if (!baby->hasProgram()) return;
     baby->reset();
+    runButton->setEnabled(true);
+    explanation->setText(tr("Stopped. Original memory restored."));
+    refresh();
 }
-
 
 Widget::Widget(ManchesterBaby *baby, QWidget *parent)
         : QWidget(parent) {
@@ -189,7 +210,9 @@ Widget::Widget(ManchesterBaby *baby, QWidget *parent)
     mainWindow.resize(1000, 750);
 
     // Machine Code displaying area
-    machineCodeArea->setFixedWidth(QFontMetrics(machineCodeArea->font()).averageCharWidth() * 32);
+    machineCodeArea->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    machineCodeArea->setLineWrapMode(QTextEdit::NoWrap);
+    machineCodeArea->setMinimumWidth(QFontMetrics(machineCodeArea->font()).averageCharWidth() * 36);
     machineCodeArea->setReadOnly(true);
     splitter->addWidget(machineCodeArea);
 
@@ -206,7 +229,7 @@ Widget::Widget(ManchesterBaby *baby, QWidget *parent)
     scrollArea->setWidget(infoWidget);
 
     // Action Listener for the buttons
-    connect(loadButton, &QPushButton::pressed, this, &Widget::loadMachineCode);
+    connect(loadButton, &QPushButton::pressed, this, &Widget::reload);
     connect(runButton, &QPushButton::pressed, this, &Widget::run);
     connect(stopButton, &QPushButton::pressed, this, &Widget::stop);
 
@@ -268,10 +291,14 @@ Widget::Widget(ManchesterBaby *baby, QWidget *parent)
     explanation = new QLabel(expString);
     infoLayout->addRow(explanationTitle, explanation);
 
-    // Load the Machine Code
-    loadMachineCode();
+    explanation->setTextFormat(Qt::PlainText);
+    explanation->setWordWrap(true);
+    mainWindow.setWindowTitle(tr("Manchester Baby Simulator"));
+    mainWindow.statusBar()->showMessage(QDir::toNativeSeparators(
+        QFileInfo("assemble.txt").absoluteFilePath()));
+    connect(&timer, &QTimer::timeout, this, &Widget::execute);
+    reload();
 }
 
 // Destructor
-Widget::~Widget()
-= default;
+Widget::~Widget() = default;

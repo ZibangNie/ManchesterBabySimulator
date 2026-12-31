@@ -1,0 +1,3 @@
+LDP #2
+ADD #3
+STP

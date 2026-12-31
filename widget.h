@@ -67,15 +67,13 @@ public:
 
 public slots:
 
-    // Related to "Reload MC" button and other places.
-    // Load the Machine Code from the file to the displaying area.
-    void loadMachineCode();
+    void reload();
 
     // Related to "Run" button.
     // Prepare to execute the Machine Code.
     void run();
 
-    // A recursive function. Execute instructions one after another, and wait for a while between each.
+    // Advance by one instruction on each timer tick.
     void execute();
 
     // Related to "Stop" button.
@@ -83,6 +81,9 @@ public slots:
     void stop();
 
 private:
+    void refresh();
+    void loadMachineCode();
+    QTimer timer;
     bool running{false};    // Flag to indicate whether the baby is running or not
 };
 

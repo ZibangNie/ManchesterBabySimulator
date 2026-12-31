@@ -9,7 +9,7 @@
 #include <chrono>
 #include <thread>
 #include <algorithm>
-#include <QApplication>
+#include <stdexcept>
 
 const int SIZE_32_BIT = 32;
 
@@ -39,12 +39,13 @@ enum OpCode {   // Digit No.14 - No.19 in machine code
 class ManchesterBaby {
 private:
     int instruction_num{};
+    std::vector<std::bitset<SIZE_32_BIT>> original;
 
     unsigned long OPERAND_MASK{((1UL << 13) - 1) << 19};    // Mask for obtaining operand in instruction
     unsigned long OPCODE_MASK{31UL << 14};                  // Mask for obtaining opcode in instruction
     unsigned long ADDRESSING_MASK{1UL << 1};                // Mask for obtaining address mode in instruction
 
-    bool halted{false};     // HALT mark
+    bool halted{true};     // HALT mark
 public:
     std::vector<std::bitset<SIZE_32_BIT>> memory;           // Memory
 
@@ -60,6 +61,8 @@ public:
 
     // Initialize ManchesterBaby
     ManchesterBaby();
+    bool reload();
+    bool hasProgram() const { return instruction_num > 0; }
 
     /* Classic Manchester Baby Instructions: */
 

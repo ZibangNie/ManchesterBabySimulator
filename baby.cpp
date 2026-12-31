@@ -1,11 +1,14 @@
 #include "baby.h"
+#include "assembler.h"
 
 // Constructor
-ManchesterBaby::ManchesterBaby() {
-    memory.resize(SIZE_32_BIT);
-    pi.reset();
-    accumulator.reset();
+ManchesterBaby::ManchesterBaby() : original(SIZE_32_BIT), memory(SIZE_32_BIT) {}
+
+bool ManchesterBaby::reload() {
+    *this = ManchesterBaby();
+    if (!Assembler::assemble(SymbolTable{})) return false;
     loadProgram("output.txt");
+    return true;
 }
 
 /* Classic Manchester Baby Instructions: */
@@ -16,7 +19,7 @@ void ManchesterBaby::jmp(unsigned long operand) {
     if (curImAddressing) {
         ci = (int) operand;
     } else {
-        ci = (int) convertInstruction(memory[operand]);
+        ci = static_cast<int>(convertInstruction(memory.at(operand)) % SIZE_32_BIT);
     }
 }
 
@@ -26,7 +29,7 @@ void ManchesterBaby::jrp(unsigned long operand) {
     if (curImAddressing) {
         ci += (int) operand;
     } else {
-        ci += (int) convertInstruction(memory[operand]);
+        ci = static_cast<int>((ci + convertInstruction(memory.at(operand))) % SIZE_32_BIT);
     }
 }
 
@@ -36,13 +39,13 @@ void ManchesterBaby::ldn(unsigned long operand) {
     if (curImAddressing) {
         accumulator = convertInstruction(std::bitset<SIZE_32_BIT>(-operand));
     } else {
-        accumulator = convertInstruction(std::bitset<SIZE_32_BIT>(-convertInstruction(memory[operand])));
+        accumulator = convertInstruction(std::bitset<SIZE_32_BIT>(-convertInstruction(memory.at(operand))));
     }
 }
 
 // 3-STO: Copy Accumulator to Store location (Location of S = A)
 void ManchesterBaby::sto(unsigned long operand) {
-    memory[operand] = accumulator;
+    memory.at(operand) = accumulator;
 }
 
 // 4(5)-SUB: Subtract content of Store location from Accumulator (A = A - S)
@@ -52,7 +55,7 @@ void ManchesterBaby::sub(unsigned long operand) {
         accumulator = convertInstruction(std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) - operand));
     } else {
         accumulator = convertInstruction(
-                std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) - convertInstruction(memory[operand])));
+                std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) - convertInstruction(memory.at(operand))));
     }
 }
 
@@ -77,7 +80,7 @@ void ManchesterBaby::ldp(unsigned long operand) {
     if (curImAddressing) {
         accumulator = convertInstruction(std::bitset<SIZE_32_BIT>(operand));
     } else {
-        accumulator = convertInstruction(std::bitset<SIZE_32_BIT>(convertInstruction(memory[operand])));
+        accumulator = convertInstruction(std::bitset<SIZE_32_BIT>(convertInstruction(memory.at(operand))));
     }
 }
 
@@ -88,7 +91,7 @@ void ManchesterBaby::add(unsigned long operand) {
         accumulator = convertInstruction(std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) + operand));
     } else {
         accumulator = convertInstruction(
-                std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) + convertInstruction(memory[operand])));
+                std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) + convertInstruction(memory.at(operand))));
     }
 }
 
@@ -99,7 +102,7 @@ void ManchesterBaby::div(unsigned long operand) {
         accumulator = convertInstruction(std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) / operand));
     } else {
         accumulator = convertInstruction(
-                std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) / convertInstruction(memory[operand])));
+                std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) / convertInstruction(memory.at(operand))));
     }
 }
 
@@ -110,18 +113,18 @@ void ManchesterBaby::mod(unsigned long operand) {
         accumulator = convertInstruction(std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) % operand));
     } else {
         accumulator = convertInstruction(
-                std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) % convertInstruction(memory[operand])));
+                std::bitset<SIZE_32_BIT>(convertInstruction(accumulator) % convertInstruction(memory.at(operand))));
     }
 }
 
 // 12-LAN: Logical AND operation between Accumulator and the content of Store location (A = A & S)
 void ManchesterBaby::lan(unsigned long operand) {
-    accumulator &= memory[operand];
+    accumulator &= memory.at(operand);
 }
 
 // 13-LOR: Logical OR operation between Accumulator and the content of Store location (A = A | S)
 void ManchesterBaby::lor(unsigned long operand) {
-    accumulator |= memory[operand];
+    accumulator |= memory.at(operand);
 }
 
 // 14-LNT: Logical NOT operation of the Accumulator (A = ~A)
@@ -142,50 +145,38 @@ void ManchesterBaby::shr() {
 
 // Convert binary to decimal
 int ManchesterBaby::binToDec(const std::bitset<SIZE_32_BIT> &binary) {
-    if (binary.test(SIZE_32_BIT - 1) - 1) {
-        std::bitset<SIZE_32_BIT> negated = (~binary);
-        return -(static_cast<int>(negated.to_ulong()) + 1);
-    } else {
-        return static_cast<int>(binary.to_ulong());
-    }
+    if (binary.test(31)) return -1 - static_cast<int>((~binary).to_ulong());
+    return static_cast<int>(binary.to_ulong());
 }
 
 /*
  * Load the machine code from the file.
  */
 void ManchesterBaby::loadProgram(const std::string &filename) {
+    *this = ManchesterBaby();
     std::ifstream file(filename);
+    if (!file) throw std::runtime_error("Cannot open " + filename);
+    std::vector<std::bitset<SIZE_32_BIT>> image(SIZE_32_BIT);
     std::string line;
-    int address = 0;
-
-    if (file.is_open()) {
-        // File open successful, read each line in the file
-        while (getline(file, line)) {
-            if (!line.empty() && line.back() == '\r') {
-                    line.pop_back();
-            }
-            // Detect if each line in the machine code file is in 32-bit
-            if (line.size() == SIZE_32_BIT) {
-                memory[address] = std::bitset<SIZE_32_BIT>(line);
-            } else {
-                std::cerr << "Error: line " << address + 1 << " in file does not have a valid number of bits."
-                          << std::endl;
-                throw std::runtime_error("Invalid line length in program file.");
-            }
-            ++address;
-        }
-        instruction_num = address + 1;
-        file.close();
-    } else {
-        // Something unusual happens during file opening
-        std::cerr << "Unable to open file" << std::endl;
-        throw std::runtime_error("Unable to open program file.");
+    int count = 0;
+    while (std::getline(file, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (count >= SIZE_32_BIT || line.size() != SIZE_32_BIT ||
+                line.find_first_not_of("01") != std::string::npos)
+            throw std::runtime_error("Invalid machine word at line " + std::to_string(count + 1));
+        image[count++] = std::bitset<SIZE_32_BIT>(line);
     }
+    if (file.bad() || !count) throw std::runtime_error("Cannot read program from " + filename);
+    instruction_num = count;
+    original = image;
+    reset();
 }
 
 // Fetch the current instruction.
 void ManchesterBaby::fetch() {
-    pi = memory[ci];
+    if (!hasProgram()) throw std::runtime_error("No valid program loaded");
+    prev_ci = ci;
+    pi = memory.at(ci);
 }
 
 // Decode and run the current instruction.
@@ -210,6 +201,7 @@ void ManchesterBaby::decodeAndExecute() {
     curOpCode = (int) opcode_value;             // Set the current opcode
     curOperand = operand;                       // ...as well as the current operand
 
+    curImAddressing = false;
     // For opcode No. 0/1/2/4(5)/8/9/10/11, a addressing mode check is needed
     if ((opcode_value <= 2) || (opcode_value == 4) ||
         (opcode_value >= 8 && opcode_value <= 11)) {
@@ -217,6 +209,12 @@ void ManchesterBaby::decodeAndExecute() {
                 (pi_value & ADDRESSING_MASK) >> 1;   // Apply mask to check if using immediate addressing or not
         curImAddressing = immediate_addressing == 1;
     }
+
+    if (!curImAddressing && operand >= memory.size())
+        throw std::runtime_error("Store address is outside the range 0..31");
+    if ((opcode_value == DIV || opcode_value == MOD) &&
+        (curImAddressing ? operand : convertInstruction(memory.at(operand))) == 0)
+        throw std::runtime_error("Division or remainder by zero");
 
     // Do operations respectively
     switch (opcode_value) { // Starts at digit No.14 in 32-bit machine code
@@ -269,17 +267,14 @@ void ManchesterBaby::decodeAndExecute() {
             shr();          // 16 (00001)
             break;
         default:
-            std::cerr << "Unknown opcode: " << standard_opcode_value << std::endl;
-            halted = true;
-            break;
+            throw std::runtime_error("Unknown opcode: " + std::to_string(opcode_value));
     }
     curRound++;     // One more round!
 }
 
 // Increment CI
 void ManchesterBaby::increment_ci() {
-    prev_ci = ci;
-    ci = (ci + 1) % SIZE_32_BIT;
+    ci = (static_cast<unsigned>(ci) + 1u) % SIZE_32_BIT;
 }
 
 // Display the current state in the console.
@@ -346,7 +341,8 @@ unsigned long ManchesterBaby::convertOperand(unsigned long num) {
 
 // Reset the Manchester Baby - Used in GUI mode ("Stop" Button)
 void ManchesterBaby::reset() {
-    memory.resize(SIZE_32_BIT);
+    memory = original;
+    halted = !hasProgram();
     pi.reset();
     accumulator.reset();
     curOpCode = 0;

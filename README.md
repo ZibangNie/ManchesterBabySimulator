@@ -6,9 +6,11 @@ Watch a short assembly program turn into 32-bit words and follow each instructio
 
 ## First program
 
-1. Open [ManchesterBaby.pro](https://github.com/ZibangNie/ManchesterBabySimulator/blob/main/ManchesterBaby.pro) in Qt Creator. Choose a desktop kit with Qt Widgets, qmake and a C++17 compiler. The qmake project includes all four source files. The current [CMake target](https://github.com/ZibangNie/ManchesterBabySimulator/blob/main/CMakeLists.txt#L14-L17) lists only `main.cpp`.
-2. In the Run settings, set the **working directory** to a writable folder. Create a plain-text file named `assemble.txt` there before starting the program. The repository does not supply this file.
-3. Save the following three lines without a byte order mark. Build, launch and press **Run**.
+1. Open [ManchesterBaby.pro](ManchesterBaby.pro) or [CMakeLists.txt](CMakeLists.txt) in Qt Creator. Choose a Qt Widgets desktop kit with C++17 and Qt 5.15 or Qt 6.
+2. Set a writable **working directory** under Run settings. When launched without arguments, the application copies the bundled [sample](assemble.txt) there if `assemble.txt` is missing. Existing source files are preserved.
+3. Build, launch and press **Run**. The status bar shows the exact source path. To use an existing program, you can also pass its directory as the first argument. An explicitly selected directory must already contain `assemble.txt`.
+
+The bundled sample adds two numbers and halts.
 
 ```text
 LDP #2
@@ -44,7 +46,7 @@ Each row on the left corresponds to one word of memory. The right panel updates 
 
 ## Use a label
 
-Replace the contents of `assemble.txt` with the program below and restart the application. The first example adds a literal. This one reads the second number from memory and writes the sum back to a separate word.
+Replace the contents of `assemble.txt` with the program below, save it, and select **Reload MC**. The first example adds a literal. This one reads the second number from memory and writes the sum back to a separate word.
 
 ```text
 LDP #2
@@ -57,20 +59,30 @@ TOTAL: VAR 0
 
 The assembler assigns addresses starting at zero. `VALUE` occupies word 4 and `TOTAL` occupies word 5. During the third round, look for a change in word 5. The accumulator should still read **5** at the halt.
 
-Use uppercase mnemonics and put one instruction or data word on each line. Keep the entire program, including data, within the 32-word store. Place `STP` before the data so the machine stops before reading data as instructions.
+Use uppercase mnemonics and put one instruction or data word on each line. Immediate values fit in 13 bits (0–8191). Use `VAR` for signed 32-bit data. A semicolon starts a comment. Keep the entire program, including data, within the 32-word store. Place `STP` before the data so the machine stops before reading data as instructions.
 
 ## Source guide
 
-[main.cpp](https://github.com/ZibangNie/ManchesterBabySimulator/blob/main/main.cpp) runs the [assembler](https://github.com/ZibangNie/ManchesterBabySimulator/blob/main/assembler.cpp) before opening the window. The assembler resolves symbols and writes the machine words. [baby.cpp](https://github.com/ZibangNie/ManchesterBabySimulator/blob/main/baby.cpp) loads the words, fetches instructions and updates the machine state. [widget.cpp](https://github.com/ZibangNie/ManchesterBabySimulator/blob/main/widget.cpp) schedules execution and redraws the memory view.
+[main.cpp](main.cpp) selects the working directory. [widget.cpp](widget.cpp) controls the timer, the memory view and reloading. [assembler.cpp](assembler.cpp) resolves labels and encodes the program. [baby.cpp](baby.cpp) checks new images before replacing the store and executes the instructions.
+
+### Test the core without Qt
+
+A C++17 compiler and CMake 3.16 or later are sufficient for the [core tests](tests/core_tests.cpp). Run these commands from the project root.
+
+```sh
+cmake -S . -B build-core -DBUILD_GUI=OFF
+cmake --build build-core --config Release
+cd build-core
+ctest -C Release --output-on-failure
+```
+
+The tests create their own temporary directory. They check the example words, labelled arithmetic, invalid assembly, reload after changes, reset, full memory, malformed images and division by zero.
 
 ## Troubleshooting
 
-> [!IMPORTANT]
-> Read `log.txt` after changing the program. A failed assembly can leave the old `output.txt` in place and the simulator can run the previous program. Use a fresh working directory when checking an unfamiliar example.
-
 | Symptom | What to check |
 | --- | --- |
-| The window never opens or the console says “Failed to open file for writing.” | Check the run working directory and the exact filename `assemble.txt`. The same message also appears when the input file is missing. |
-| The linker cannot find the assembler, machine or widget. | Build the qmake project. The CMake source list is incomplete. |
-| **Reload MC** still shows old instructions. | This button redraws the in-memory words. Restart the application to assemble an edited source file. |
-| Pressing **Run** again has no effect after a halt. | Press **Stop** before starting again. Restart for a fresh copy of the original program and data. |
+| **Run** is disabled | Read the error under **Explanation** and check `log.txt`. Fix the source and press **Reload MC**. A failed assembly clears the active program. Any earlier `output.txt` is ignored. |
+| The edited program does not appear | Check the full source path in the status bar. **Reload MC** stops the timer, assembles the saved file and refreshes the store. **Run** also reassembles before starting. |
+| You want to inspect the final state | `STP` preserves the registers and memory on screen. **Stop** restores the original memory image and resets the registers. |
+| An input or output file cannot be opened | Choose a writable working directory. The application needs read access to `assemble.txt` and writes `log.txt` and `output.txt` beside it. |

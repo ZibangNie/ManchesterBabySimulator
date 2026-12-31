@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/examples">
+        <file>assemble.txt</file>
+    </qresource>
+</RCC>

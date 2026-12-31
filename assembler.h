@@ -56,7 +56,7 @@ public:
     ~Assembler();
 
     // Function to perform the assembly process, taking a SymbolTable and logging the process
-    static void assemble(const SymbolTable &table);
+    [[nodiscard]] static bool assemble(const SymbolTable &table);
 
     // Function to process the assemble language
     static std::vector<std::string> processAssembleCode(SymbolTable table, std::vector<std::string> &log);
